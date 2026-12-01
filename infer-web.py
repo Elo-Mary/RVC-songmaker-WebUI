@@ -7,6 +7,7 @@ sys.path.append(now_dir)
 load_dotenv()
 from infer.modules.vc.modules import VC
 from infer.modules.uvr5.modules import uvr
+from infer.modules.quick_cover.page import build_quick_cover_tab
 from infer.lib.train.process_ckpt import (
     change_info,
     extract_small_model,
@@ -814,6 +815,17 @@ with gr.Blocks(title="RVC WebUI") as app:
         )
     )
     with gr.Tabs():
+        with gr.TabItem(i18n("快速翻唱")):
+            build_quick_cover_tab(
+                i18n=i18n,
+                config=config,
+                vc=vc,
+                uvr5_names=uvr5_names,
+                names=names,
+                index_paths=index_paths,
+                refresh_fn=change_choices,
+                clean_fn=clean,
+            )
         with gr.TabItem(i18n("模型推理")):
             with gr.Row():
                 sid0 = gr.Dropdown(label=i18n("推理音色"), choices=sorted(names))
