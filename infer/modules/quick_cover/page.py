@@ -46,13 +46,6 @@ def _normalize_model_choice(value):
     return value
 
 
-def _pick_default_separator(uvr5_names):
-    for preferred in ("HP2_all_vocals", "HP3_all_vocals", "HP5_only_main_vocal"):
-        if preferred in uvr5_names:
-            return preferred
-    return uvr5_names[0] if uvr5_names else None
-
-
 def _uploaded_file_info(file_obj):
     """从 gradio 的 File 值里取出（临时路径, 原始文件名）。
 
@@ -72,10 +65,6 @@ def _uploaded_file_info(file_obj):
         path = getattr(file_obj, "name", file_obj)
         orig_name = getattr(file_obj, "orig_name", "") or ""
     return {"path": core.clean_path(path), "orig_name": core.clean_path(orig_name)}
-
-
-def _uploaded_path(file_obj):
-    return _uploaded_file_info(file_obj)["path"]
 
 
 def _compact_textbox(label, value, max_lines=3):
@@ -101,53 +90,14 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
     choices = _model_choices(uvr5_names)
     f0_methods = ["pm", "harvest", "crepe", "rmvpe"] if getattr(config, "dml", False) is False else ["pm", "harvest", "rmvpe"]
 
-    # 先声明跨块共享组件（第 ② 块完成后要写入第 ③ 块的推理输入路径）
+    # 先声明跨块共享组件（第 ① 块完成后要写入第 ② 块的推理输入路径）
     inference_input = None
 
     # ===================================================================== #
-    # ① 分离 / 去混响 / 去延迟（单模型，批量）
+    # ① 模型链自动化（4 栏）
     # ===================================================================== #
     with gr.Group():
-        gr.Markdown(value=i18n("① 伴奏人声分离 / 去混响 / 去延迟（单模型，使用原整合包的 UVR5 模型）"))
-        with gr.Row():
-            with gr.Column(scale=1):
-                sep_dir_input = gr.Textbox(
-                    label=i18n("输入待处理音频文件夹路径"),
-                    placeholder="C:\\Users\\Desktop\\todo-songs",
-                )
-                sep_files = gr.File(
-                    file_count="multiple",
-                    label=i18n("也可批量输入音频文件, 二选一, 优先读文件夹"),
-                )
-            with gr.Column(scale=1):
-                sep_model = gr.Dropdown(
-                    label=i18n("模型"),
-                    choices=[name for name in uvr5_names],
-                    value=_pick_default_separator(uvr5_names),
-                    interactive=True,
-                )
-                sep_vocal_dir = gr.Textbox(label=i18n("指定输出主人声文件夹"), value=DEFAULT_VOCAL_DIR)
-                sep_instrument_dir = gr.Textbox(label=i18n("指定输出非人声文件夹"), value=DEFAULT_INSTRUMENT_DIR)
-                sep_format = gr.Radio(
-                    label=i18n("导出文件格式"),
-                    choices=OUTPUT_FORMATS,
-                    value="wav",
-                    interactive=True,
-                )
-        with gr.Row(equal_height=False):
-            with gr.Column(scale=1, min_width=140):
-                sep_button = gr.Button(i18n("转换"), variant="primary")
-            with gr.Column(scale=4):
-                sep_output = _compact_textbox(i18n("输出信息"), "", max_lines=5)
-        with gr.Row():
-            sep_open_vocal = gr.Button(i18n("打开人声文件夹"))
-            sep_open_instrument = gr.Button(i18n("打开非人声文件夹"))
-
-    # ===================================================================== #
-    # ② 模型链自动化（4 栏）
-    # ===================================================================== #
-    with gr.Group():
-        gr.Markdown(value=i18n("② 自动化模型链：按顺序用上一步产出的人声继续处理（单文件）"))
+        gr.Markdown(value=i18n("① 自动化模型链：按顺序用上一步产出的人声继续处理（单文件）"))
         with gr.Row():
             with gr.Column(scale=1, min_width=175):
                 chain_input_path = gr.Textbox(
@@ -190,10 +140,10 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
                 chain_output = _compact_textbox(i18n("输出信息"), "", max_lines=10)
 
     # ===================================================================== #
-    # ③ 模型推理（照搬原「模型推理」页的单次推理；无批量推理）
+    # ② 模型推理（照搬原「模型推理」页的单次推理；无批量推理）
     # ===================================================================== #
     with gr.Group():
-        gr.Markdown(value=i18n("③ 模型推理（选择音色后直接单次推理）"))
+        gr.Markdown(value=i18n("② 模型推理（选择音色后直接单次推理）"))
         with gr.Row():
             sid0 = gr.Dropdown(label=i18n("推理音色"), choices=sorted(names))
             with gr.Column():
@@ -294,38 +244,6 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
     # ===================================================================== #
     # 事件绑定
     # ===================================================================== #
-    def run_separate(model_name, inp_root, vocal_dir, instrument_dir, files, fmt):
-        try:
-            if not model_name:
-                yield "请先选择模型。"
-                return
-            model_name = _normalize_model_choice(model_name)
-            inputs = core.collect_input_files(inp_root, files)
-            yield from core.separate_files(model_name, inputs, vocal_dir, instrument_dir, fmt, config)
-        except (ValueError, FileNotFoundError) as error:
-            yield str(error)
-        except Exception:
-            yield traceback.format_exc()
-
-    sep_button.click(
-        run_separate,
-        inputs=[sep_model, sep_dir_input, sep_vocal_dir, sep_instrument_dir, sep_files, sep_format],
-        outputs=[sep_output],
-        api_name="quick_cover_separate",
-    )
-    sep_open_vocal.click(
-        fn=lambda path: core.open_folder(path, base_dir=base_dir),
-        inputs=[sep_vocal_dir],
-        outputs=[sep_output],
-        queue=False,
-    )
-    sep_open_instrument.click(
-        fn=lambda path: core.open_folder(path, base_dir=base_dir),
-        inputs=[sep_instrument_dir],
-        outputs=[sep_output],
-        queue=False,
-    )
-
     def run_chain(model1, model2, model3, model4, model5,
                   path_text, file_obj, vocal_dir, instrument_dir, fmt):
         models = [_normalize_model_choice(m) for m in (model1, model2, model3, model4, model5)]
@@ -439,7 +357,6 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
     )
 
     return {
-        "sep_output": sep_output,
         "chain_output": chain_output,
         "inference_input": inference_input,
     }
