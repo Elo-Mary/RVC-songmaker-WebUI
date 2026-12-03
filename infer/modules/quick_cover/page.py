@@ -16,6 +16,46 @@ import gradio as gr
 from infer.modules.quick_cover import core
 
 # --------------------------------------------------------------------------- #
+# 页面专用 CSS（2026-12-03 用户要求：文件夹「打开」按钮做成输入框右侧的图标按钮）
+# 只作用于本页独有的 elem_id，不影响原页面。
+# --------------------------------------------------------------------------- #
+QUICK_COVER_CSS = """
+/* 文件夹输入 + 文件夹图标按钮：视觉上拼成一个输入组（只作用于本页 elem_id） */
+#qc-dir-vocal-row, #qc-dir-instrument-row {
+    gap: 0 !important;
+    align-items: flex-end !important;
+    flex-wrap: nowrap !important;
+}
+#qc-dir-vocal-input, #qc-dir-instrument-input {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+}
+#qc-dir-vocal-input textarea, #qc-dir-instrument-input textarea {
+    border-top-right-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+}
+#qc-dir-vocal-btn, #qc-dir-instrument-btn {
+    flex: 0 0 48px !important;
+    width: 48px !important;
+    min-width: 48px !important;
+    height: 42px !important;
+    align-self: flex-end !important;
+    margin: 0 0 11px 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-left: 1px solid #e5e7eb !important;
+    border-radius: 0 7px 7px 0 !important;
+    background: #f3f4f6 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><path d='M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2h7A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z'/></svg>") center / 20px 20px no-repeat !important;
+    font-size: 0 !important;
+    box-shadow: none !important;
+    cursor: pointer !important;
+}
+#qc-dir-vocal-btn:hover, #qc-dir-instrument-btn:hover {
+    background-color: #e5e7eb !important;
+}
+"""
+
+# --------------------------------------------------------------------------- #
 # 常量 / 小工具
 # --------------------------------------------------------------------------- #
 DEFAULT_VOCAL_DIR = "opt/vocal"
@@ -119,16 +159,20 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
                     for step in range(1, 6)
                 ]
             with gr.Column(scale=1.5, min_width=280):
-                with gr.Row():
-                    with gr.Column(scale=3, min_width=140):
-                        chain_vocal_dir = gr.Textbox(label=i18n("人声输出文件夹"), value=DEFAULT_VOCAL_DIR)
-                    with gr.Column(scale=1, min_width=64):
-                        chain_open_vocal = gr.Button(i18n("打开"))
-                with gr.Row():
-                    with gr.Column(scale=3, min_width=140):
-                        chain_instrument_dir = gr.Textbox(label=i18n("非人声输出文件夹"), value=DEFAULT_INSTRUMENT_DIR)
-                    with gr.Column(scale=1, min_width=64):
-                        chain_open_instrument = gr.Button(i18n("打开"))
+                with gr.Row(variant="compact", elem_id="qc-dir-vocal-row"):
+                    chain_vocal_dir = gr.Textbox(
+                        label=i18n("人声输出文件夹"),
+                        value=DEFAULT_VOCAL_DIR,
+                        elem_id="qc-dir-vocal-input",
+                    )
+                    chain_open_vocal = gr.Button("", elem_id="qc-dir-vocal-btn")
+                with gr.Row(variant="compact", elem_id="qc-dir-instrument-row"):
+                    chain_instrument_dir = gr.Textbox(
+                        label=i18n("非人声输出文件夹"),
+                        value=DEFAULT_INSTRUMENT_DIR,
+                        elem_id="qc-dir-instrument-input",
+                    )
+                    chain_open_instrument = gr.Button("", elem_id="qc-dir-instrument-btn")
                 chain_format = gr.Radio(
                     label=i18n("导出文件格式"),
                     choices=OUTPUT_FORMATS,

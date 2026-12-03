@@ -7,7 +7,7 @@ sys.path.append(now_dir)
 load_dotenv()
 from infer.modules.vc.modules import VC
 from infer.modules.uvr5.modules import uvr
-from infer.modules.quick_cover.page import build_quick_cover_tab
+from infer.modules.quick_cover.page import build_quick_cover_tab, QUICK_COVER_CSS
 from infer.lib.train.process_ckpt import (
     change_info,
     extract_small_model,
@@ -807,7 +807,7 @@ def change_f0_method(f0method8):
     return {"visible": visible, "__type__": "update"}
 
 
-with gr.Blocks(title="RVC WebUI") as app:
+with gr.Blocks(title="RVC WebUI", css=QUICK_COVER_CSS) as app:
     gr.Markdown("## RVC WebUI")
     gr.Markdown(
         value=i18n(
