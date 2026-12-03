@@ -25,8 +25,25 @@ EMPTY_MODEL_CHOICE = "（不使用）"
 
 
 def _model_choices(uvr5_names):
-    """模型下拉选项：第一项是「不使用」，其余是分离模型。"""
-    return [(EMPTY_MODEL_CHOICE, ""), ] + [(name, name) for name in uvr5_names]
+    """模型下拉选项：第一项是「不使用」，其余是分离模型。
+
+    注意：gradio 3.14 的 Dropdown 不支持 (label, value) 元组选项，
+    传入元组会被原样回传为元组（曾导致 `['HP2_all_vocals', 'HP2_all_vocals']` 被当成模型名）。
+    所以这里只能用纯字符串列表，选中后用 _normalize_model_choice 归一化。
+    """
+    return [EMPTY_MODEL_CHOICE] + list(uvr5_names)
+
+
+def _normalize_model_choice(value):
+    """把下拉返回值归一化成模型名；「不使用」/空 -> ""。"""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = value[-1] if value else ""
+    value = str(value).strip()
+    if value == EMPTY_MODEL_CHOICE:
+        return ""
+    return value
 
 
 def _pick_default_separator(uvr5_names):
@@ -128,7 +145,7 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
                     gr.Dropdown(
                         label=i18n("第 %d 步模型") % step,
                         choices=choices,
-                        value="",
+                        value=EMPTY_MODEL_CHOICE,
                         interactive=True,
                     )
                     for step in range(1, 6)
@@ -264,8 +281,11 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
             if not model_name:
                 yield "请先选择模型。"
                 return
+            model_name = _normalize_model_choice(model_name)
             inputs = core.collect_input_files(inp_root, files)
             yield from core.separate_files(model_name, inputs, vocal_dir, instrument_dir, fmt, config)
+        except (ValueError, FileNotFoundError) as error:
+            yield str(error)
         except Exception:
             yield traceback.format_exc()
 
@@ -290,7 +310,7 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
 
     def run_chain(model1, model2, model3, model4, model5,
                   path_text, file_obj, vocal_dir, instrument_dir, fmt):
-        models = [model1, model2, model3, model4, model5]
+        models = [_normalize_model_choice(m) for m in (model1, model2, model3, model4, model5)]
         try:
             input_path = core.clean_path(path_text) or _uploaded_path(file_obj)
             if not input_path:
@@ -307,6 +327,8 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
                 yield last_info, gr.update(value=final_vocal)
             else:
                 yield last_info, gr.update()
+        except (ValueError, FileNotFoundError) as error:
+            yield str(error), gr.update()
         except Exception:
             yield traceback.format_exc(), gr.update()
 

@@ -73,6 +73,9 @@ def model_type(model_name):
 
 def load_separator(model_name, config):
     """按原 uvr() 的方式实例化分离模型（agg 固定 10）。"""
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise ValueError("模型名无效：%r（请重新选择模型）" % (model_name,))
+    model_name = model_name.strip()
     kind, _reversed, is_hp3 = model_type(model_name)
     if kind == "mdx":
         return MDXNetDereverb(15, config.device), is_hp3
