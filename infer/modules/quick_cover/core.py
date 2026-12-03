@@ -61,14 +61,21 @@ def weight_uvr5_root():
 
 
 def model_type(model_name):
-    """返回 ('mdx'|'vr_deecho'|'vr', reversed_outputs, is_hp3)。"""
+    """返回 (kind, is_hp3)。kind: 'mdx' | 'vr_deecho' | 'vr'。
+
+    注意各分离类的 `_path_audio_` 参数语义并不统一（2026-12-03 实测确认）：
+    - AudioPre:        (music_file, ins_root, vocal_root)，ins 收非人声、vocal 收人声（正常）；
+    - AudioPre + HP3:  (music_file, ins_root, vocal_root)，ins 收人声、vocal 收非人声（内容反转）；
+    - AudioPreDeEcho:  (music_file, vocal_root, ins_root)，参数顺序相反，
+                       且 ins 收人声（文件名 vocal_）、vocal 收非人声（文件名 instrument_）；
+    - MDXNetDereverb:  (input, vocal_root, others_root)，vocal 收人声、others 收非人声（正常）。
+    """
     if model_name == MDX_ANYONX_MODEL:
-        return "mdx", False, False
+        return "mdx", False
     is_hp3 = "HP3" in model_name
-    reversed_outputs = is_hp3 or ("DeEcho" in model_name)
     if "DeEcho" in model_name:
-        return "vr_deecho", reversed_outputs, is_hp3
-    return "vr", reversed_outputs, is_hp3
+        return "vr_deecho", is_hp3
+    return "vr", is_hp3
 
 
 def load_separator(model_name, config):
@@ -76,7 +83,7 @@ def load_separator(model_name, config):
     if not isinstance(model_name, str) or not model_name.strip():
         raise ValueError("模型名无效：%r（请重新选择模型）" % (model_name,))
     model_name = model_name.strip()
-    kind, _reversed, is_hp3 = model_type(model_name)
+    kind, is_hp3 = model_type(model_name)
     if kind == "mdx":
         return MDXNetDereverb(15, config.device), is_hp3
     cls = AudioPreDeEcho if kind == "vr_deecho" else AudioPre
@@ -156,7 +163,7 @@ def process_single(separator, model_name, input_path, vocal_dir, instrument_dir,
                  这样第 2 步不会把第 1 步的产物文件名叠加进新文件名）。
     返回 {"vocal": 绝对路径, "instrument": 绝对路径, "input": 原输入路径}。
     """
-    kind, reversed_outputs, is_hp3 = model_type(model_name)
+    kind, is_hp3 = model_type(model_name)
     original_input = clean_path(input_path)
     naming_source = clean_path(name_source) if name_source else original_input
     work_path, is_temp = _reformat_if_needed(original_input)
@@ -169,14 +176,20 @@ def process_single(separator, model_name, input_path, vocal_dir, instrument_dir,
 
     try:
         if kind == "mdx":
-            separator._path_audio_(work_path, stage_vocal, stage_instrument, fmt)
-        elif reversed_outputs:
-            # HP3 / DeEcho：类内部把「人声内容」写进 ins_root 参数（文件名 vocal_*），
-            # 把「非人声内容」写进 vocal_root 参数（文件名 instrument_*）。
-            # 因此交换参数，内容才会落到正确的目标文件夹。
-            separator._path_audio_(work_path, stage_vocal, stage_instrument, fmt, is_hp3=is_hp3)
+            separator._path_audio_(work_path, vocal_root=stage_vocal,
+                                   others_root=stage_instrument, format=fmt)
+        elif kind == "vr_deecho":
+            # AudioPreDeEcho：ins_root 收人声内容（文件名 vocal_），vocal_root 收非人声内容。
+            separator._path_audio_(work_path, ins_root=stage_vocal,
+                                   vocal_root=stage_instrument, format=fmt)
+        elif is_hp3:
+            # HP3：ins_root 收人声内容（文件名 vocal_），vocal_root 收非人声内容。
+            separator._path_audio_(work_path, ins_root=stage_vocal,
+                                   vocal_root=stage_instrument, format=fmt, is_hp3=True)
         else:
-            separator._path_audio_(work_path, stage_instrument, stage_vocal, fmt, is_hp3=is_hp3)
+            # 普通 AudioPre（HP2/HP5）：ins_root 收非人声，vocal_root 收人声。
+            separator._path_audio_(work_path, ins_root=stage_instrument,
+                                   vocal_root=stage_vocal, format=fmt, is_hp3=False)
 
         vocal_src = _single_file(stage_vocal)
         instrument_src = _single_file(stage_instrument)
@@ -220,21 +233,41 @@ def process_single(separator, model_name, input_path, vocal_dir, instrument_dir,
 # 批量分离（分离板块：一个模型处理多个文件 / 一个文件夹）
 # --------------------------------------------------------------------------- #
 def collect_input_files(inp_root, uploaded_files=None):
-    """按原页面逻辑收集输入文件：优先读文件夹，否则用上传的文件。"""
+    """按原页面逻辑收集输入文件：优先读文件夹，否则用上传的文件。
+
+    返回 [(实际路径, 命名用文件名), ...]：
+    - 文件夹输入：两者都是路径本身；
+    - 上传文件：实际路径是 gradio 临时文件（可能带随机后缀），命名用 file_obj.orig_name
+      （gradio 3.14 的 File 组件会带 orig_name，避免输出文件名混入随机串）。
+    """
     inp_root = clean_path(inp_root)
     if inp_root:
         if not os.path.isdir(inp_root):
             raise FileNotFoundError("输入文件夹不存在: %s" % inp_root)
-        return [os.path.join(inp_root, name) for name in os.listdir(inp_root)
-                if os.path.isfile(os.path.join(inp_root, name))]
+        files = []
+        for name in os.listdir(inp_root):
+            path = os.path.join(inp_root, name)
+            if os.path.isfile(path):
+                files.append((path, path))
+        return files
+
     files = []
     for item in uploaded_files or []:
         if item is None:
             continue
-        path = getattr(item, "name", item)
+        if isinstance(item, (list, tuple)):
+            item = item[0] if item else None
+            if item is None:
+                continue
+        if isinstance(item, dict):
+            path = item.get("name") or item.get("path") or ""
+            orig_name = item.get("orig_name") or ""
+        else:
+            path = getattr(item, "name", item)
+            orig_name = getattr(item, "orig_name", "") or ""
         path = clean_path(path)
         if path and os.path.isfile(path):
-            files.append(path)
+            files.append((path, clean_path(orig_name) or path))
     return files
 
 
@@ -252,9 +285,14 @@ def separate_files(model_name, inputs, vocal_dir, instrument_dir, fmt, config, r
     separator, _is_hp3 = load_separator(model_name, config)
     try:
         infos = []
-        for index, input_path in enumerate(inputs, 1):
+        for index, item in enumerate(inputs, 1):
+            if isinstance(item, (list, tuple)):
+                input_path, name_source = item[0], item[1]
+            else:
+                input_path, name_source = item, item
             try:
-                result = process_single(separator, model_name, input_path, vocal_dir, instrument_dir, fmt)
+                result = process_single(separator, model_name, input_path, vocal_dir, instrument_dir,
+                                        fmt, name_source=name_source)
                 results.append(result)
                 infos.append(
                     "[%d/%d] %s -> 人声 %s | 非人声 %s"
@@ -290,9 +328,11 @@ def validate_chain(model_names):
     return models, ""
 
 
-def run_chain(model_names, input_path, vocal_dir, instrument_dir, fmt, config, result_holder=None):
+def run_chain(model_names, input_path, vocal_dir, instrument_dir, fmt, config, result_holder=None,
+              name_source=None):
     """生成器：按顺序执行模型链，每一步处理上一步产出的人声。
 
+    name_source: 命名用的原始文件名（上传文件时传 gradio 的 orig_name，避免随机后缀进入文件名）。
     result_holder 会收到 {"steps": [...], "final_vocal": path, "final_instrument": path}。
     """
     models, error = validate_chain(model_names)
@@ -300,6 +340,7 @@ def run_chain(model_names, input_path, vocal_dir, instrument_dir, fmt, config, r
         raise ValueError(error)
 
     input_path = clean_path(input_path)
+    naming_source = clean_path(name_source) if name_source else input_path
     if not os.path.isfile(input_path):
         raise FileNotFoundError("原音频文件不存在: %s" % input_path)
     vocal_dir = resolve_dir(vocal_dir)
@@ -311,7 +352,9 @@ def run_chain(model_names, input_path, vocal_dir, instrument_dir, fmt, config, r
     holder["final_instrument"] = ""
 
     separators = {}
-    infos = []
+    infos = ["开始模型链：%d 步 | 输入：%s | 输出目录：%s | %s"
+             % (len(models), os.path.basename(naming_source), vocal_dir, instrument_dir)]
+    yield "\n".join(infos)
     try:
         current_input = input_path
         for index, model_name in enumerate(models, 1):
@@ -323,7 +366,7 @@ def run_chain(model_names, input_path, vocal_dir, instrument_dir, fmt, config, r
             try:
                 result = process_single(
                     separators[model_name], model_name, current_input,
-                    vocal_dir, instrument_dir, fmt, step=index, name_source=input_path,
+                    vocal_dir, instrument_dir, fmt, step=index, name_source=naming_source,
                 )
                 result["step"] = index
                 result["model"] = model_name

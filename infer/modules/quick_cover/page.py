@@ -53,11 +53,29 @@ def _pick_default_separator(uvr5_names):
     return uvr5_names[0] if uvr5_names else None
 
 
-def _uploaded_path(file_obj):
+def _uploaded_file_info(file_obj):
+    """从 gradio 的 File 值里取出（临时路径, 原始文件名）。
+
+    gradio 3.14 的 File(type="file") 会返回带 .name（临时路径）和 .orig_name（原始文件名）的对象；
+    上传的临时文件名可能带随机后缀，命名时应优先用 orig_name。
+    """
     if file_obj is None:
-        return ""
-    path = getattr(file_obj, "name", file_obj)
-    return core.clean_path(path)
+        return {"path": "", "orig_name": ""}
+    if isinstance(file_obj, (list, tuple)):
+        file_obj = file_obj[0] if file_obj else None
+        if file_obj is None:
+            return {"path": "", "orig_name": ""}
+    if isinstance(file_obj, dict):
+        path = file_obj.get("name") or file_obj.get("path") or ""
+        orig_name = file_obj.get("orig_name") or ""
+    else:
+        path = getattr(file_obj, "name", file_obj)
+        orig_name = getattr(file_obj, "orig_name", "") or ""
+    return {"path": core.clean_path(path), "orig_name": core.clean_path(orig_name)}
+
+
+def _uploaded_path(file_obj):
+    return _uploaded_file_info(file_obj)["path"]
 
 
 def _compact_textbox(label, value, max_lines=3):
@@ -312,15 +330,32 @@ def build_quick_cover_tab(i18n, config, vc, uvr5_names, names, index_paths, refr
                   path_text, file_obj, vocal_dir, instrument_dir, fmt):
         models = [_normalize_model_choice(m) for m in (model1, model2, model3, model4, model5)]
         try:
-            input_path = core.clean_path(path_text) or _uploaded_path(file_obj)
+            path_text = core.clean_path(path_text)
+            if path_text:
+                input_path, name_source = path_text, path_text
+            else:
+                file_info = _uploaded_file_info(file_obj)
+                input_path = file_info["path"]
+                name_source = file_info["orig_name"] or file_info["path"]
             if not input_path:
                 yield "请填写原音频文件路径，或拖拽/选择一个音频文件。", gr.update()
                 return
             holder = {}
             last_info = ""
-            for info in core.run_chain(models, input_path, vocal_dir, instrument_dir, fmt, config, holder):
+            for info in core.run_chain(models, input_path, vocal_dir, instrument_dir, fmt, config,
+                                       holder, name_source=name_source):
                 last_info = info
                 yield info, gr.update()
+            steps = holder.get("steps") or []
+            if steps:
+                summary_lines = [last_info, "", "本次产出文件："]
+                for step in steps:
+                    summary_lines.append(
+                        "  %02d %s -> 人声：%s | 非人声：%s"
+                        % (step["step"], step["model"],
+                           os.path.basename(step["vocal"]), os.path.basename(step["instrument"]))
+                    )
+                last_info = "\n".join(summary_lines)
             final_vocal = holder.get("final_vocal", "")
             if final_vocal:
                 last_info += "\n已把最终人声路径填入下方「模型推理」输入框。"
